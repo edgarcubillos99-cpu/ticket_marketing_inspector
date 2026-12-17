@@ -29,6 +29,29 @@ func EjecutarFlujo(cfg *config.Config, store *store.Store) error {
 	return sincronizarMarketingRango(cfg, store, desde, hasta, loc)
 }
 
+func EjecutarWebsite(cfg *config.Config, store *store.Store) error {
+	if !cfg.GA4Enabled() {
+		return fmt.Errorf("website (GA4) no está habilitado (faltan GA4_PROPERTY_MAP o credenciales OAuth)")
+	}
+	loc, err := time.LoadLocation(cfg.CronTZ)
+	if err != nil {
+		return fmt.Errorf("zona horaria %s: %w", cfg.CronTZ, err)
+	}
+	hasta := domain.PrimerDiaMes(time.Now().In(loc), loc)
+	desde := hasta.AddDate(0, -(cfg.MarketingMonthsLookback - 1), 0)
+	log.Printf("Website (GA4): sincronizando %s → %s (%d meses)",
+		desde.Format("2006-01"), hasta.Format("2006-01"), cfg.MarketingMonthsLookback)
+
+	ga4, err := NewGA4Client(cfg)
+	if err != nil {
+		return err
+	}
+	rows, fetchErr := ga4.Fetch(desde, hasta, loc)
+	ok, fail := guardarWebsite(store, rows)
+	log.Printf("Website completado. OK=%d err=%d", ok, fail)
+	return fetchErr
+}
+
 func EjecutarBackfill(cfg *config.Config, store *store.Store) error {
 	if !cfg.MarketingEnabled() {
 		log.Println("Marketing backfill: omitido — faltan credenciales")
@@ -124,7 +147,7 @@ func sincronizarMarketingRango(cfg *config.Config, store *store.Store, desde, ha
 		}
 	}
 
-	var gmbOK, gmbFail, emailsOK, emailsFail int
+	var gmbOK, gmbFail, emailsOK, emailsFail, webOK, webFail int
 	if cfg.GMBEnabled() {
 		gmb := NewGMBClient(cfg)
 		rows, err := gmb.Fetch(desde, hasta, loc)
@@ -158,8 +181,27 @@ func sincronizarMarketingRango(cfg *config.Config, store *store.Store, desde, ha
 		}
 	}
 
-	log.Printf("Marketing completado. redes OK=%d err=%d | ads OK=%d err=%d | gmb OK=%d err=%d | emails OK=%d err=%d",
-		socialOK, socialFail, adsOK, adsFail, gmbOK, gmbFail, emailsOK, emailsFail)
+	if cfg.GA4Enabled() {
+		ga4, err := NewGA4Client(cfg)
+		if err != nil {
+			log.Printf("website config: %v", err)
+			webFail++
+		} else {
+			rows, err := ga4.Fetch(desde, hasta, loc)
+			if err != nil {
+				log.Printf("website: %v", err)
+				webFail++
+			}
+			if len(rows) > 0 {
+				ok, fail := guardarWebsite(store, rows)
+				webOK += ok
+				webFail += fail
+			}
+		}
+	}
+
+	log.Printf("Marketing completado. redes OK=%d err=%d | ads OK=%d err=%d | gmb OK=%d err=%d | emails OK=%d err=%d | website OK=%d err=%d",
+		socialOK, socialFail, adsOK, adsFail, gmbOK, gmbFail, emailsOK, emailsFail, webOK, webFail)
 	return nil
 }
 
@@ -214,6 +256,20 @@ func guardarEmails(store *store.Store, rows []domain.MetricaEmail) (ok, fail int
 		}
 		log.Printf("email guardado: %s %s %s cantidad=%d",
 			m.Tipo, m.TipoCliente, m.Mes.Format("2006-01"), m.Cantidad)
+		ok++
+	}
+	return ok, fail
+}
+
+func guardarWebsite(store *store.Store, rows []domain.MetricaWebsite) (ok, fail int) {
+	for _, m := range rows {
+		if err := store.UpsertMetricaWebsite(m); err != nil {
+			log.Printf("guardar website %s %s %s: %v", m.Sitio, m.Indicador, m.Mes.Format("2006-01"), err)
+			fail++
+			continue
+		}
+		log.Printf("website guardado: %s %s %s cantidad=%d",
+			m.Sitio, m.Indicador, m.Mes.Format("2006-01"), m.Cantidad)
 		ok++
 	}
 	return ok, fail

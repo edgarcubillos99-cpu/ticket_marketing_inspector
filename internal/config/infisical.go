@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -43,7 +44,7 @@ func loadInfisical() error {
 	projectID := strings.TrimSpace(os.Getenv("INFISICAL_PROJECT_ID"))
 	envSlug := firstNonEmpty(os.Getenv("INFISICAL_ENV"), os.Getenv("INFISICAL_ENVIRONMENT"), "dev")
 	secretPath := firstNonEmpty(os.Getenv("INFISICAL_PATH"), os.Getenv("INFISICAL_SECRET_PATH"), defaultInfisicalPath)
-	siteURL := strings.TrimRight(firstNonEmpty(os.Getenv("INFISICAL_DOMAIN"), defaultInfisicalSite), "/")
+	siteURL := rewriteDockerLocalURL(firstNonEmpty(os.Getenv("INFISICAL_DOMAIN"), defaultInfisicalSite), runningInDocker())
 	overwrite := envBool("INFISICAL_OVERWRITE")
 
 	if err := validateInfisicalCreds(clientID, clientSecret, projectID); err != nil {
@@ -208,6 +209,27 @@ func infisicalListSecrets(httpClient *http.Client, siteURL, token, projectID, en
 		}
 	}
 	return secrets, nil
+}
+
+func rewriteDockerLocalURL(siteURL string, inDocker bool) string {
+	siteURL = strings.TrimRight(strings.TrimSpace(siteURL), "/")
+	if !inDocker || siteURL == "" {
+		return siteURL
+	}
+	u, err := url.Parse(siteURL)
+	if err != nil || u.Host == "" {
+		return siteURL
+	}
+	host := u.Hostname()
+	if host != "localhost" && host != "127.0.0.1" {
+		return siteURL
+	}
+	if port := u.Port(); port != "" {
+		u.Host = net.JoinHostPort("host.docker.internal", port)
+	} else {
+		u.Host = "host.docker.internal"
+	}
+	return strings.TrimRight(u.String(), "/")
 }
 
 func firstNonEmpty(vals ...string) string {

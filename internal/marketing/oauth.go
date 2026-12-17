@@ -20,10 +20,11 @@ import (
 )
 
 const (
-	googleOAuthAuthURL  = "https://accounts.google.com/o/oauth2/v2/auth"
-	googleOAuthTokenURL = "https://oauth2.googleapis.com/token"
-	googleScopeAdwords  = "https://www.googleapis.com/auth/adwords"
-	googleScopeGBP      = "https://www.googleapis.com/auth/business.manage"
+	googleOAuthAuthURL   = "https://accounts.google.com/o/oauth2/v2/auth"
+	googleOAuthTokenURL  = "https://oauth2.googleapis.com/token"
+	googleScopeAdwords   = "https://www.googleapis.com/auth/adwords"
+	googleScopeGBP       = "https://www.googleapis.com/auth/business.manage"
+	googleScopeAnalytics = "https://www.googleapis.com/auth/analytics.readonly"
 )
 
 func googleRefreshAccessToken(httpClient *http.Client, clientID, clientSecret, refreshToken string) (string, time.Time, error) {
@@ -133,7 +134,7 @@ func RunGoogleOAuth() {
 		}
 	}()
 
-	scopes := googleScopeAdwords + " " + googleScopeGBP
+	scopes := googleScopeAdwords + " " + googleScopeGBP + " " + googleScopeAnalytics
 	authURL := googleOAuthAuthURL + "?" + url.Values{
 		"client_id":     {clientID},
 		"redirect_uri":  {redirect},
@@ -144,11 +145,12 @@ func RunGoogleOAuth() {
 		"state":         {stateToken},
 	}.Encode()
 
-	fmt.Println("=== OAuth Google: Ads + Business Profile ===")
+	fmt.Println("=== OAuth Google: Ads + Business Profile + Analytics (GA4) ===")
 	fmt.Println()
 	fmt.Println("Antes de abrir el enlace, en Google Cloud Console:")
 	fmt.Println("  1) APIs habilitadas: Google Ads API, My Business Account Management API,")
-	fmt.Println("     My Business Business Information API, Business Profile Performance API")
+	fmt.Println("     My Business Business Information API, Business Profile Performance API,")
+	fmt.Println("     Google Analytics Data API")
 	fmt.Println("  2) En el cliente OAuth, Authorized redirect URIs debe incluir EXACTO:")
 	fmt.Println("     " + redirect)
 	fmt.Println("  3) Solicita acceso GBP (formulario de Google) si aún no está aprobado")
@@ -214,7 +216,7 @@ func RunGoogleOAuth() {
 	fmt.Println()
 	fmt.Println("Scopes concedidos:", tok.Scope)
 	fmt.Println()
-	fmt.Println("Copia esto en .env (el mismo refresh token sirve para Ads y My Business):")
+	fmt.Println("Copia esto en .env (el mismo refresh token sirve para Ads, My Business y GA4):")
 	fmt.Println()
 	fmt.Println("GOOGLE_ADS_REFRESH_TOKEN=" + tok.RefreshToken)
 	fmt.Println("GMB_REFRESH_TOKEN=" + tok.RefreshToken)
@@ -222,6 +224,7 @@ func RunGoogleOAuth() {
 	fmt.Println("Luego prueba:")
 	fmt.Println("  go run . -probe-gmb")
 	fmt.Println("  go run . -probe-google-ads")
+	fmt.Println("  go run . -probe-website")
 }
 
 func firstNonEmpty(vals ...string) string {

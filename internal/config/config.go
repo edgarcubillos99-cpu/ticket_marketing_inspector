@@ -24,11 +24,12 @@ type Config struct {
 	MySQLTable    string
 	MySQLTLS      string
 
-	// Tablas de marketing (redes + anuncios + GBP + emails)
+	// Tablas de marketing (redes + anuncios + GBP + emails + website)
 	MySQLTableSocial     string
 	MySQLTableAds        string
 	MySQLTableMyBusiness string
 	MySQLTableEmails     string
+	MySQLTableWebsite    string
 
 	Port       string
 	Workers    int
@@ -36,8 +37,9 @@ type Config struct {
 	CronSpec   string
 	CronTZ     string
 
-	Backfill     bool
-	BackfillFrom string
+	Backfill           bool
+	BackfillFrom       string
+	TicketsInitialFrom string
 
 	// Cuántos meses hacia atrás sincronizar en cada corrida semanal de marketing.
 	MarketingMonthsLookback int
@@ -75,6 +77,12 @@ type Config struct {
 	GMBAccountID    string // opcional: accounts/123 o solo el número
 	GMBLocationMap  string // Humacao:locations/111;Yauco:locations/222
 
+	// Google Analytics 4 (Website)
+	GA4ClientID     string
+	GA4ClientSecret string
+	GA4RefreshToken string
+	GA4PropertyMap  string // Sitio1:111111111;Sitio2:222222222
+
 	// Emails / formularios del plugin WordPress
 	EmailsProvider      string // gravityforms (vacío = omitir)
 	EmailsWPBaseURL     string
@@ -111,6 +119,7 @@ func LoadConfig() (*Config, error) {
 		MySQLTableAds:        envOr("MYSQL_TABLE_ADS", "anuncios_metricas"),
 		MySQLTableMyBusiness: envOr("MYSQL_TABLE_MYBUSINESS", "mybusiness_metricas"),
 		MySQLTableEmails:     envOr("MYSQL_TABLE_EMAILS", "emails_metricas"),
+		MySQLTableWebsite:    envOr("MYSQL_TABLE_WEBSITE", "website_metricas"),
 		Port:                 envOr("PORT", "8080"),
 		Workers:              envInt("WORKERS", 3),
 		RunOnStart:           envBool("RUN_ON_START"),
@@ -118,6 +127,7 @@ func LoadConfig() (*Config, error) {
 		CronTZ:               envOr("CRON_TZ", "America/Puerto_Rico"),
 		Backfill:             envBool("BACKFILL"),
 		BackfillFrom:         envOr("BACKFILL_FROM", "2024-01-01"),
+		TicketsInitialFrom:   envOr("TICKETS_INITIAL_FROM", envOr("BACKFILL_FROM", "2024-01-01")),
 
 		MarketingMonthsLookback: envInt("MARKETING_MONTHS_LOOKBACK", 3),
 
@@ -125,7 +135,7 @@ func LoadConfig() (*Config, error) {
 		MetaAPIVersion:             envOr("META_API_VERSION", "v26.0"),
 		FacebookPageID:             strings.TrimSpace(os.Getenv("FACEBOOK_PAGE_ID")),
 		InstagramBusinessAccountID: strings.TrimSpace(os.Getenv("INSTAGRAM_BUSINESS_ACCOUNT_ID")),
-		MetaAdAccountID:            strings.TrimLeft(strings.TrimSpace(os.Getenv("META_AD_ACCOUNT_ID")), "act_"),
+		MetaAdAccountID:            strings.TrimPrefix(strings.TrimSpace(os.Getenv("META_AD_ACCOUNT_ID")), "act_"),
 
 		LinkedInAccessToken:    strings.TrimSpace(os.Getenv("LINKEDIN_ACCESS_TOKEN")),
 		LinkedInOrganizationID: strings.TrimSpace(os.Getenv("LINKEDIN_ORGANIZATION_ID")),
@@ -140,7 +150,7 @@ func LoadConfig() (*Config, error) {
 		GoogleAdsLoginCustomerID: strings.ReplaceAll(strings.TrimSpace(os.Getenv("GOOGLE_ADS_LOGIN_CUSTOMER_ID")), "-", ""),
 		GoogleAdsAPIVersion:      envOr("GOOGLE_ADS_API_VERSION", "v25"),
 
-		AdsResidencialPattern: envOr("ADS_RESIDENCIAL_PATTERN", `(?i)residenc|residential|\bres\b|hogar|instalaci|router|back\s*to\s*school|bts|b[uú]squeda|clientes potenciales|leads|acp|promo|v[ií]deo|display|anuncio`),
+		AdsResidencialPattern: envOr("ADS_RESIDENCIAL_PATTERN", `(?i)residenc|residential|\bres\b|hogar|instalaci|router|back\s*to\s*school|bts|b[uú]squeda|clientes potenciales|leads|acp|promo|v[ií]deo|display|anuncio|navid|thanksgiv`),
 		AdsComercialPattern:   envOr("ADS_COMERCIAL_PATTERN", `(?i)comercial|commercial|business|\bb2b\b|small\s*business`),
 
 		GMBClientID:     strings.TrimSpace(os.Getenv("GMB_CLIENT_ID")),
@@ -148,6 +158,11 @@ func LoadConfig() (*Config, error) {
 		GMBRefreshToken: strings.TrimSpace(os.Getenv("GMB_REFRESH_TOKEN")),
 		GMBAccountID:    strings.TrimSpace(os.Getenv("GMB_ACCOUNT_ID")),
 		GMBLocationMap:  strings.TrimSpace(os.Getenv("GMB_LOCATION_MAP")),
+
+		GA4ClientID:     strings.TrimSpace(os.Getenv("GA4_CLIENT_ID")),
+		GA4ClientSecret: strings.TrimSpace(os.Getenv("GA4_CLIENT_SECRET")),
+		GA4RefreshToken: strings.TrimSpace(os.Getenv("GA4_REFRESH_TOKEN")),
+		GA4PropertyMap:  strings.TrimSpace(os.Getenv("GA4_PROPERTY_MAP")),
 
 		EmailsProvider:      strings.ToLower(strings.TrimSpace(os.Getenv("EMAILS_PROVIDER"))),
 		EmailsWPBaseURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("EMAILS_WP_BASE_URL")), "/"),
@@ -258,10 +273,38 @@ func (c *Config) EmailsEnabled() bool {
 	}
 }
 
+func (c *Config) GA4OauthClientID() string {
+	if c.GA4ClientID != "" {
+		return c.GA4ClientID
+	}
+	return c.GMBOauthClientID()
+}
+
+func (c *Config) GA4OauthClientSecret() string {
+	if c.GA4ClientSecret != "" {
+		return c.GA4ClientSecret
+	}
+	return c.GMBOauthClientSecret()
+}
+
+func (c *Config) GA4OauthRefreshToken() string {
+	if c.GA4RefreshToken != "" {
+		return c.GA4RefreshToken
+	}
+	return c.GMBOauthRefreshToken()
+}
+
+func (c *Config) GA4Enabled() bool {
+	return c.GA4OauthClientID() != "" &&
+		c.GA4OauthClientSecret() != "" &&
+		c.GA4OauthRefreshToken() != "" &&
+		c.GA4PropertyMap != ""
+}
+
 func (c *Config) MarketingEnabled() bool {
 	return c.MetaOrganicoEnabled() || c.MetaAdsEnabled() ||
 		c.LinkedInOrganicoEnabled() || c.LinkedInAdsEnabled() ||
-		c.GoogleAdsEnabled() || c.GMBEnabled() || c.EmailsEnabled()
+		c.GoogleAdsEnabled() || c.GMBEnabled() || c.EmailsEnabled() || c.GA4Enabled()
 }
 
 func envOr(key, fallback string) string {

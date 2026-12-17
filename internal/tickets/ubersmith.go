@@ -28,7 +28,7 @@ func NewUbersmithClient(cfg *config.Config) *UbersmithClient {
 		token:   cfg.UbersmithToken,
 		limit:   cfg.UbersmithLimit,
 		http: &http.Client{
-			Timeout: 120 * time.Second,
+			Timeout: 180 * time.Second,
 		},
 	}
 }
@@ -120,10 +120,30 @@ func periodosMensuales(desde, hasta time.Time, loc *time.Location) [][2]time.Tim
 	return periodos
 }
 
+// periodosCatchUp parte [desde, hasta] en bloques de como máximo maxVentana.
+// El último bloque queda abierto (end = zero) para no perder actividad durante la corrida.
+func periodosCatchUp(desde, hasta time.Time, maxVentana time.Duration) [][2]time.Time {
+	if maxVentana <= 0 || !hasta.After(desde) || hasta.Sub(desde) <= maxVentana {
+		return [][2]time.Time{{desde, time.Time{}}}
+	}
+	var periodos [][2]time.Time
+	for cur := desde; cur.Before(hasta); {
+		next := cur.Add(maxVentana)
+		if !next.Before(hasta) {
+			periodos = append(periodos, [2]time.Time{cur, time.Time{}})
+			break
+		}
+		periodos = append(periodos, [2]time.Time{cur, next})
+		cur = next
+	}
+	return periodos
+}
+
 // ObtenerTicket replica el nodo 5: support.ticket_get.
 func (c *UbersmithClient) ObtenerTicket(ticketID string) (*domain.TicketItem, error) {
 	params := url.Values{}
 	params.Set("ticket_id", ticketID)
+	params.Set("metadata", "1")
 
 	raw, err := c.call("support.ticket_get", params)
 	if err != nil {

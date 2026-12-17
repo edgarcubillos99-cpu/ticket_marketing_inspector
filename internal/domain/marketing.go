@@ -45,6 +45,14 @@ type MetricaEmail struct {
 	Cantidad    int64     `json:"cantidad"`
 }
 
+// MetricaWebsite replica el reporte mensual de visitas/vistas del sitio web (GA4) por sitio.
+type MetricaWebsite struct {
+	Sitio     string    `json:"sitio"`
+	Indicador string    `json:"indicador"` // Visitas | Vistas
+	Mes       time.Time `json:"mes"`       // siempre día 1 del mes
+	Cantidad  int64     `json:"cantidad"`
+}
+
 const (
 	PlataformaFacebook  = "Facebook"
 	PlataformaInstagram = "Instagram"
@@ -67,6 +75,9 @@ const (
 	TipoEmailInternetComercial    = "Internet Comercial"
 	TipoEmailTelefoniaComercial   = "Telefonía Comercial"
 	TipoEmailOtros                = "Otros"
+
+	IndicadorWebsiteVisitas = "Visitas" // GA4 sessions
+	IndicadorWebsiteVistas  = "Vistas"  // GA4 screenPageViews
 )
 
 func PrimerDiaMes(t time.Time, loc *time.Location) time.Time {

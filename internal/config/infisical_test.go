@@ -106,3 +106,23 @@ func TestInfisicalLoginAndList(t *testing.T) {
 		t.Fatalf("secretos=%d %+v", len(secrets), secrets)
 	}
 }
+
+func TestRewriteDockerLocalURL(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in       string
+		inDocker bool
+		want     string
+	}{
+		{"http://127.0.0.1:8088", true, "http://host.docker.internal:8088"},
+		{"http://localhost:8088/", true, "http://host.docker.internal:8088"},
+		{"http://localhost", true, "http://host.docker.internal"},
+		{"http://127.0.0.1:8088", false, "http://127.0.0.1:8088"},
+		{"https://app.infisical.com/", true, "https://app.infisical.com"},
+	}
+	for _, tc := range cases {
+		if got := rewriteDockerLocalURL(tc.in, tc.inDocker); got != tc.want {
+			t.Errorf("rewriteDockerLocalURL(%q, %v) = %q, quiero %q", tc.in, tc.inDocker, got, tc.want)
+		}
+	}
+}

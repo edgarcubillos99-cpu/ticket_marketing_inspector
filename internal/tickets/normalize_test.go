@@ -62,7 +62,7 @@ func TestFiltrarTicketsValidos(t *testing.T) {
 }
 
 func TestParsearRespuestaIA(t *testing.T) {
-	raw := "```json\n{\n  \"Ticket ID\": 12345,\n  \"Tipo de Cliente\": \"Residencial\",\n  \"Subject\": \"Solicitud Nueva\",\n  \"Pueblo\": \"Ponce\",\n  \"Fecha y Hora\": \"2026-08-01 13:00:00\",\n  \"Referred by\": \"Social Media\",\n  \"Estatus\": \"Instalada\",\n  \"Motivo (No Instalada)\": \"\",\n  \"Plan Instalado\": \"50 Mb\",\n  \"Agente\": \"Gabriela Silva\"\n}\n```"
+	raw := "```json\n{\n  \"Ticket ID\": 12345,\n  \"Tipo de Cliente\": \"Residencial\",\n  \"Subject\": \"Solicitud Nueva\",\n  \"Pueblo\": \"Ponce\",\n  \"Fecha y Hora\": \"2026-08-01 13:00:00\",\n  \"Referred by\": \"Social Media\",\n  \"Estatus\": \"Instalada\",\n  \"Motivo (No Instalada)\": \"Cobertura Negativa\",\n  \"Plan Instalado\": \"50 Mb\",\n  \"Agente\": \"Gabriela Silva <gsilva@osnetpr.com>\"\n}\n```"
 
 	got, err := parsearRespuestaIA(raw, "999")
 	if err != nil {
@@ -71,7 +71,49 @@ func TestParsearRespuestaIA(t *testing.T) {
 	if got.TicketID != "12345" {
 		t.Fatalf("Ticket ID=%q", got.TicketID)
 	}
-	if got.Estatus != "Instalada" || got.PlanInstalado != "50 Mb" || got.Pueblo != "Ponce" {
+	if got.Estatus != EstatusInstalada || got.PlanInstalado != "50Mb" || got.MotivoNoInst != "" || got.Pueblo != "Ponce" || got.Agente != "Gabriela Silva" {
 		t.Fatalf("campos inesperados: %+v", got)
 	}
+}
+
+func TestParsearRespuestaIAValidaciones(t *testing.T) {
+	t.Run("en proceso normaliza a En espera y limpia campos cruzados", func(t *testing.T) {
+		raw := `{"Ticket ID":"10","Estatus":"En proceso","Motivo (No Instalada)":"No contesta","Plan Instalado":"25mb"}`
+		got, err := parsearRespuestaIA(raw, "10")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Estatus != EstatusEnEspera || got.MotivoNoInst != "" || got.PlanInstalado != "" {
+			t.Fatalf("resultado inesperado: %+v", got)
+		}
+	})
+
+	t.Run("no instalada normaliza motivo y limpia plan", func(t *testing.T) {
+		raw := `{"Ticket ID":"11","Estatus":"no instalado","Motivo (No Instalada)":"cobertura negativa","Plan Instalado":"100Mb"}`
+		got, err := parsearRespuestaIA(raw, "11")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Estatus != EstatusNoInstalada || got.MotivoNoInst != "Cobertura Negativa" || got.PlanInstalado != "" {
+			t.Fatalf("resultado inesperado: %+v", got)
+		}
+	})
+
+	t.Run("no instalada con motivo fuera de catalogo cae en no indica", func(t *testing.T) {
+		raw := `{"Ticket ID":"12","Estatus":"No Instalada","Motivo (No Instalada)":"razon inventada"}`
+		got, err := parsearRespuestaIA(raw, "12")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.MotivoNoInst != "no indica" {
+			t.Fatalf("esperaba 'no indica', obtuve %q", got.MotivoNoInst)
+		}
+	})
+
+	t.Run("estatus invalido devuelve error", func(t *testing.T) {
+		raw := `{"Ticket ID":"13","Estatus":"Cancelado"}`
+		if _, err := parsearRespuestaIA(raw, "13"); err == nil {
+			t.Fatal("esperaba error por estatus inválido")
+		}
+	})
 }

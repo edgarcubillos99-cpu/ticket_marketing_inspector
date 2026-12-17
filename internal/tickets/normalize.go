@@ -66,16 +66,32 @@ func limpiarNombreAgente(nombre string) string {
 	return nombre
 }
 
+func parseUnixTS(s string) int64 {
+	ts, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil || ts < 0 {
+		return 0
+	}
+	return ts
+}
+
 // normalizarTicket replica el nodo 7: une ticket_get + ticket_post_list.
 func normalizarTicket(meta *domain.TicketItem, posts []domain.TicketPost) domain.TicketNormalizado {
 	sort.Slice(posts, func(i, j int) bool {
-		ti, _ := strconv.ParseInt(posts[i].Timestamp.String(), 10, 64)
-		tj, _ := strconv.ParseInt(posts[j].Timestamp.String(), 10, 64)
+		ti := parseUnixTS(posts[i].Timestamp.String())
+		tj := parseUnixTS(posts[j].Timestamp.String())
 		return ti < tj
 	})
 
+	ultimaActividad := parseUnixTS(meta.Activity.String())
+	if tsCreacion := parseUnixTS(meta.Timestamp.String()); tsCreacion > ultimaActividad {
+		ultimaActividad = tsCreacion
+	}
+
 	historial := make([]domain.PostLimpio, 0, len(posts))
 	for _, post := range posts {
+		if tsPost := parseUnixTS(post.Timestamp.String()); tsPost > ultimaActividad {
+			ultimaActividad = tsPost
+		}
 		historial = append(historial, domain.PostLimpio{
 			Autor:     post.Author.String(),
 			TicketID:  post.TicketID.String(),
@@ -99,15 +115,18 @@ func normalizarTicket(meta *domain.TicketItem, posts []domain.TicketPost) domain
 	}
 
 	return domain.TicketNormalizado{
-		TicketID:        meta.TicketID.String(),
-		TipoCliente:     tipoCliente,
-		Subject:         meta.Subject.String(),
-		Pueblo:          pueblo,
-		FechaHora:       formatearFechaPR(meta.Timestamp.String()),
-		ReferredBy:      referredBy,
-		Estatus:         meta.TypeName.String(),
-		MotivoNoInst:    motivo,
-		Agente:          limpiarNombreAgente(meta.AdminName.String()),
-		HistorialLimpio: historial,
+		TicketID:            meta.TicketID.String(),
+		TipoCliente:         tipoCliente,
+		Subject:             meta.Subject.String(),
+		Pueblo:              pueblo,
+		FechaHora:           formatearFechaPR(meta.Timestamp.String()),
+		ReferredBy:          referredBy,
+		Estatus:             meta.TypeName.String(),
+		MotivoNoInst:        motivo,
+		Agente:              limpiarNombreAgente(meta.AdminName.String()),
+		UltimaActividad:     ultimaActividad,
+		EstadoUbersmith:     strings.TrimSpace(meta.TypeName.String()),
+		ResolucionUbersmith: strings.TrimSpace(motivo),
+		HistorialLimpio:     historial,
 	}
 }

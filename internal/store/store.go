@@ -15,12 +15,14 @@ import (
 )
 
 type Store struct {
-	db          *sql.DB
-	table       string
-	socialTable string
-	adsTable    string
-	gmbTable    string
-	emailsTable string
+	db             *sql.DB
+	table          string
+	syncStateTable string
+	socialTable    string
+	adsTable       string
+	gmbTable       string
+	emailsTable    string
+	websiteTable   string
 }
 
 func NewStore(cfg *config.Config) (*Store, error) {
@@ -57,12 +59,14 @@ func NewStore(cfg *config.Config) (*Store, error) {
 	}
 
 	store := &Store{
-		db:          db,
-		table:       sanitizeTableName(cfg.MySQLTable),
-		socialTable: sanitizeTableName(cfg.MySQLTableSocial),
-		adsTable:    sanitizeTableName(cfg.MySQLTableAds),
-		gmbTable:    sanitizeTableName(cfg.MySQLTableMyBusiness),
-		emailsTable: sanitizeTableName(cfg.MySQLTableEmails),
+		db:             db,
+		table:          sanitizeTableName(cfg.MySQLTable),
+		syncStateTable: "tickets_sync_state",
+		socialTable:    sanitizeTableName(cfg.MySQLTableSocial),
+		adsTable:       sanitizeTableName(cfg.MySQLTableAds),
+		gmbTable:       sanitizeTableName(cfg.MySQLTableMyBusiness),
+		emailsTable:    sanitizeTableName(cfg.MySQLTableEmails),
+		websiteTable:   sanitizeTableName(cfg.MySQLTableWebsite),
 	}
 	if store.socialTable == "tickets_osnet" {
 		store.socialTable = "redes_sociales_metricas"
@@ -76,8 +80,15 @@ func NewStore(cfg *config.Config) (*Store, error) {
 	if store.emailsTable == "tickets_osnet" {
 		store.emailsTable = "emails_metricas"
 	}
+	if store.websiteTable == "tickets_osnet" {
+		store.websiteTable = "website_metricas"
+	}
 
 	if err := store.ensureTable(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := store.ensureSyncStateTable(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -94,6 +105,10 @@ func NewStore(cfg *config.Config) (*Store, error) {
 		return nil, err
 	}
 	if err := store.ensureEmailsTable(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := store.ensureWebsiteTable(); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -124,6 +139,9 @@ func (s *Store) ensureTable() error {
 	}
 	if exists {
 		log.Printf("MySQL: tabla %s encontrada", s.table)
+		if err := s.ensureColumn(s.table, "ultima_actividad", "BIGINT DEFAULT NULL"); err != nil {
+			return err
+		}
 		return s.ensureTableIndexes()
 	}
 
@@ -140,6 +158,7 @@ CREATE TABLE %s (
   motivo VARCHAR(255) DEFAULT NULL,
   plan_instalado VARCHAR(100) DEFAULT NULL,
   agente VARCHAR(100) DEFAULT NULL,
+  ultima_actividad BIGINT DEFAULT NULL,
   PRIMARY KEY (ticket_id),
   KEY idx_tickets_fecha_hora (fecha_hora),
   KEY idx_tickets_fecha_estatus (fecha_hora, estatus),
@@ -149,7 +168,8 @@ CREATE TABLE %s (
   KEY idx_tickets_referred_by (referred_by),
   KEY idx_tickets_plan_instalado (plan_instalado),
   KEY idx_tickets_motivo (motivo),
-  KEY idx_tickets_agente (agente)
+  KEY idx_tickets_agente (agente),
+  KEY idx_tickets_ultima_actividad (ultima_actividad)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`, s.table)
 
 	if _, err := s.db.Exec(q); err != nil {
@@ -316,6 +336,93 @@ CREATE TABLE %s (
 	return nil
 }
 
+func (s *Store) ensureWebsiteTable() error {
+	exists, err := s.tableExists(s.websiteTable)
+	if err != nil {
+		return err
+	}
+	if exists {
+		log.Printf("MySQL: tabla %s encontrada", s.websiteTable)
+		for _, idx := range [][2]string{
+			{"idx_website_mes", "(mes)"},
+			{"idx_website_sitio_mes", "(sitio, mes)"},
+		} {
+			if err := s.ensureIndex(s.websiteTable, idx[0], idx[1]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	log.Printf("MySQL: tabla %s no existe, creándola...", s.websiteTable)
+	q := fmt.Sprintf(`
+CREATE TABLE %s (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  sitio VARCHAR(100) NOT NULL,
+  indicador VARCHAR(50) NOT NULL,
+  mes DATE NOT NULL,
+  cantidad BIGINT NOT NULL DEFAULT 0,
+  actualizado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_website_sitio_indicador_mes (sitio, indicador, mes),
+  KEY idx_website_mes (mes),
+  KEY idx_website_sitio_mes (sitio, mes)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`, s.websiteTable)
+
+	if _, err := s.db.Exec(q); err != nil {
+		return fmt.Errorf("crear tabla %s: %w", s.websiteTable, err)
+	}
+	log.Printf("MySQL: tabla %s creada", s.websiteTable)
+	return nil
+}
+
+func (s *Store) ensureSyncStateTable() error {
+	exists, err := s.tableExists(s.syncStateTable)
+	if err != nil {
+		return err
+	}
+	if exists {
+		log.Printf("MySQL: tabla %s encontrada", s.syncStateTable)
+		return nil
+	}
+
+	log.Printf("MySQL: tabla %s no existe, creándola...", s.syncStateTable)
+	q := fmt.Sprintf(`
+CREATE TABLE %s (
+  sync_key VARCHAR(64) NOT NULL,
+  last_activity_ts BIGINT NOT NULL DEFAULT 0,
+  actualizado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (sync_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`, s.syncStateTable)
+
+	if _, err := s.db.Exec(q); err != nil {
+		return fmt.Errorf("crear tabla %s: %w", s.syncStateTable, err)
+	}
+	log.Printf("MySQL: tabla %s creada", s.syncStateTable)
+	return nil
+}
+
+func (s *Store) ensureColumn(table, columnName, columnDDL string) error {
+	var name string
+	err := s.db.QueryRow(`
+SELECT COLUMN_NAME
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?
+LIMIT 1`, table, columnName).Scan(&name)
+	if err == nil {
+		return nil
+	}
+	if err != sql.ErrNoRows {
+		return fmt.Errorf("verificar columna %s.%s: %w", table, columnName, err)
+	}
+	q := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, columnName, columnDDL)
+	if _, err := s.db.Exec(q); err != nil {
+		return fmt.Errorf("agregar columna %s en %s: %w", columnName, table, err)
+	}
+	log.Printf("MySQL: columna %s agregada en %s", columnName, table)
+	return nil
+}
+
 func (s *Store) ensureTableIndexes() error {
 	indexes := [][2]string{
 		{"idx_tickets_fecha_hora", "(fecha_hora)"},
@@ -327,6 +434,7 @@ func (s *Store) ensureTableIndexes() error {
 		{"idx_tickets_plan_instalado", "(plan_instalado)"},
 		{"idx_tickets_motivo", "(motivo)"},
 		{"idx_tickets_agente", "(agente)"},
+		{"idx_tickets_ultima_actividad", "(ultima_actividad)"},
 	}
 	for _, idx := range indexes {
 		if err := s.ensureIndex(s.table, idx[0], idx[1]); err != nil {
@@ -380,17 +488,113 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
+const syncKeyUbersmithTickets = "ubersmith_tickets"
+
+func (s *Store) ObtenerCursorTickets() (int64, error) {
+	var ts int64
+	err := s.db.QueryRow(
+		fmt.Sprintf("SELECT last_activity_ts FROM %s WHERE sync_key = ?", s.syncStateTable),
+		syncKeyUbersmithTickets,
+	).Scan(&ts)
+	if err == nil && ts > 0 {
+		return ts, nil
+	}
+	if err != nil && err != sql.ErrNoRows {
+		return 0, fmt.Errorf("leer cursor tickets: %w", err)
+	}
+
+	var maxAct sql.NullInt64
+	err = s.db.QueryRow(
+		fmt.Sprintf("SELECT MAX(ultima_actividad) FROM %s", s.table),
+	).Scan(&maxAct)
+	if err != nil {
+		return 0, fmt.Errorf("leer max ultima_actividad: %w", err)
+	}
+	if maxAct.Valid && maxAct.Int64 > 0 {
+		return maxAct.Int64, nil
+	}
+	return 0, nil
+}
+
+func (s *Store) GuardarCursorTickets(ts int64) error {
+	if ts <= 0 {
+		return nil
+	}
+	q := fmt.Sprintf(`
+INSERT INTO %s (sync_key, last_activity_ts)
+VALUES (?, ?)
+ON DUPLICATE KEY UPDATE
+  last_activity_ts = GREATEST(last_activity_ts, VALUES(last_activity_ts))`, s.syncStateTable)
+	if _, err := s.db.Exec(q, syncKeyUbersmithTickets, ts); err != nil {
+		return fmt.Errorf("guardar cursor tickets (%d): %w", ts, err)
+	}
+	return nil
+}
+
+// ObtenerUltimaActividadTickets devuelve ticket_id -> ultima_actividad para los IDs solicitados.
+// Los tickets que no existen en BD o tienen ultima_actividad NULL no aparecen en el mapa (o valen 0).
+func (s *Store) ObtenerUltimaActividadTickets(ids []int64) (map[int64]int64, error) {
+	out := make(map[int64]int64, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+
+	const batchSize = 500
+	for start := 0; start < len(ids); start += batchSize {
+		end := start + batchSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		batch := ids[start:end]
+
+		placeholders := strings.Repeat("?,", len(batch))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+
+		q := fmt.Sprintf("SELECT ticket_id, ultima_actividad FROM %s WHERE ticket_id IN (%s)", s.table, placeholders)
+		rows, err := s.db.Query(q, args...)
+		if err != nil {
+			return nil, fmt.Errorf("consultar ultima_actividad: %w", err)
+		}
+		for rows.Next() {
+			var id int64
+			var act sql.NullInt64
+			if err := rows.Scan(&id, &act); err != nil {
+				_ = rows.Close()
+				return nil, fmt.Errorf("escanear ultima_actividad: %w", err)
+			}
+			if act.Valid && act.Int64 > 0 {
+				out[id] = act.Int64
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("iterar ultima_actividad: %w", err)
+		}
+		_ = rows.Close()
+	}
+	return out, nil
+}
+
 func (s *Store) UpsertTicket(t domain.TicketNormalizado) error {
 	ticketID, err := strconv.ParseInt(strings.TrimSpace(t.TicketID), 10, 64)
 	if err != nil || ticketID == 0 {
 		return fmt.Errorf("ticket_id inválido %q", t.TicketID)
 	}
 
+	var ultimaAct any
+	if t.UltimaActividad > 0 {
+		ultimaAct = t.UltimaActividad
+	}
+
 	q := fmt.Sprintf(`
 INSERT INTO %s (
   ticket_id, tipo_cliente, asunto, pueblo, fecha_hora,
-  referred_by, estatus, motivo, plan_instalado, agente
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  referred_by, estatus, motivo, plan_instalado, agente, ultima_actividad
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
   tipo_cliente = VALUES(tipo_cliente),
   asunto = VALUES(asunto),
@@ -400,7 +604,8 @@ ON DUPLICATE KEY UPDATE
   estatus = VALUES(estatus),
   motivo = VALUES(motivo),
   plan_instalado = VALUES(plan_instalado),
-  agente = VALUES(agente)`, s.table)
+  agente = VALUES(agente),
+  ultima_actividad = COALESCE(VALUES(ultima_actividad), ultima_actividad)`, s.table)
 
 	_, err = s.db.Exec(q,
 		ticketID,
@@ -413,6 +618,7 @@ ON DUPLICATE KEY UPDATE
 		nullSiVacio(recortarRunes(t.MotivoNoInst, 255)),
 		nullSiVacio(recortarRunes(t.PlanInstalado, 100)),
 		nullSiVacio(recortarRunes(t.Agente, 100)),
+		ultimaAct,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert ticket %d: %w", ticketID, err)
@@ -541,6 +747,31 @@ ON DUPLICATE KEY UPDATE
 	)
 	if err != nil {
 		return fmt.Errorf("upsert email %s %s %s: %w", m.Tipo, m.TipoCliente, mes, err)
+	}
+	return nil
+}
+
+func (s *Store) UpsertMetricaWebsite(m domain.MetricaWebsite) error {
+	if strings.TrimSpace(m.Sitio) == "" || strings.TrimSpace(m.Indicador) == "" || m.Mes.IsZero() {
+		return fmt.Errorf("metrica website incompleta: sitio/indicador/mes requeridos")
+	}
+	mes := m.Mes.Format("2006-01-02")
+
+	q := fmt.Sprintf(`
+INSERT INTO %s (
+  sitio, indicador, mes, cantidad
+) VALUES (?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE
+  cantidad = VALUES(cantidad)`, s.websiteTable)
+
+	_, err := s.db.Exec(q,
+		recortarRunes(m.Sitio, 100),
+		recortarRunes(m.Indicador, 50),
+		mes,
+		m.Cantidad,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert website %s %s %s: %w", m.Sitio, m.Indicador, mes, err)
 	}
 	return nil
 }

@@ -34,6 +34,7 @@ type TicketItem struct {
 	TicketID  SoftString      `json:"ticket_id"`
 	Subject   SoftString      `json:"subject"`
 	Timestamp SoftString      `json:"timestamp"`
+	Activity  SoftString      `json:"activity"`
 	TypeName  SoftString      `json:"type_name"`
 	AdminName SoftString      `json:"admin_name"`
 	QName     SoftString      `json:"q_name"`
@@ -65,15 +66,18 @@ type PostLimpio struct {
 
 // TicketNormalizado es el payload del nodo 7 (incluye historial) y del nodo 9 (sin historial).
 type TicketNormalizado struct {
-	TicketID        string       `json:"Ticket ID"`
-	TipoCliente     string       `json:"Tipo de Cliente"`
-	Subject         string       `json:"Subject"`
-	Pueblo          string       `json:"Pueblo"`
-	FechaHora       string       `json:"Fecha y Hora"`
-	ReferredBy      string       `json:"Referred by"`
-	Estatus         string       `json:"Estatus"`
-	MotivoNoInst    string       `json:"Motivo (No Instalada)"`
-	PlanInstalado   string       `json:"Plan Instalado,omitempty"`
-	Agente          string       `json:"Agente"`
-	HistorialLimpio []PostLimpio `json:"historialLimpio,omitempty"`
+	TicketID            string       `json:"Ticket ID"`
+	TipoCliente         string       `json:"Tipo de Cliente"`
+	Subject             string       `json:"Subject"`
+	Pueblo              string       `json:"Pueblo"`
+	FechaHora           string       `json:"Fecha y Hora"`
+	ReferredBy          string       `json:"Referred by"`
+	Estatus             string       `json:"Estatus"`
+	MotivoNoInst        string       `json:"Motivo (No Instalada)"`
+	PlanInstalado       string       `json:"Plan Instalado,omitempty"`
+	Agente              string       `json:"Agente"`
+	UltimaActividad     int64        `json:"ultima_actividad,omitempty"`
+	EstadoUbersmith     string       `json:"-"`
+	ResolucionUbersmith string       `json:"-"`
+	HistorialLimpio     []PostLimpio `json:"historialLimpio,omitempty"`
 }
